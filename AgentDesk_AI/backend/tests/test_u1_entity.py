@@ -258,3 +258,13 @@ def test_duplicate_spellings_are_one_name_and_exe_names_rank_lower():
             Entity("app", "IEXPLORE", source="app_paths")]
     assert resolve("sniping tool", pool).chosen.name == "Snipping Tool"
     assert resolve("file explorar", pool).chosen.name == "File Explorer"
+
+
+def test_vocabulary_prompt_leaves_out_names_nobody_says():
+    # ".env" in the hint came back as ".env.exe, nabihah play doremon": the wake word was no longer first
+    idx = EntityIndex([lambda: [Entity("file", ".env"), Entity("file", "agentdesk.exe"), Entity("file", "config.json"),
+                                Entity("file", "FYP Report final.docx"), Entity("app", "Notepad")]])
+    idx.refresh()
+    prompt = build_prompt(idx)
+    assert ".env" not in prompt and "agentdesk.exe" not in prompt and "config.json" not in prompt
+    assert "FYP Report final.docx" in prompt and "Notepad" in prompt

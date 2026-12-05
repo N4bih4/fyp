@@ -201,3 +201,15 @@ def test_resume_continues_when_the_checkpoint_still_holds(db, registry, tmp_path
     assert task.status == TaskStatus.PAUSED
     task = executor.run_task(db, task.id, registry, Settings())
     assert task.status == TaskStatus.COMPLETED and (tmp_path / "B").is_dir()
+
+
+def test_open_calculator_passes_when_uwp_process_is_running(registry, monkeypatch):
+    tool = registry.get("open_application")
+    args = tool.validate_args({"app_name": "calculator"})
+    probe = ScriptedProbe(windows=[])
+    monkeypatch.setattr(probe, "processes_named", lambda names: [4242] if "calculatorapp.exe" in names else [])
+    with use_probe(probe):
+        v = tool.verify(args, ToolResult(success=True, output={"app": "calc", "pid": 100, "launched": True}))
+    assert v.passed and v.evidence.get("uwp_pids") == [4242]
+
+

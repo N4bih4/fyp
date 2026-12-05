@@ -199,11 +199,17 @@ def _resolve(task, intent, registry):
     source = _path(latin_letters(intent["source"]))      # "आईएस" is the folder called IS
     others: list[str] = []
     heard_as = None
+    picked_named = False
     if not Path(source).is_absolute():
         tool = registry.get("find_paths")
         result = tool.execute(tool.validate_args({"name": source, "kind": intent["kind"]}))
         candidates = result.output.get("candidates", [])
         heard_as = None
+        if result.success and not candidates and result.output.get("truncated"):
+            # The time-limited scan ran out before reaching the file (a cold disk is slow the first time): one more pass
+            # is much faster, so search again before saying "not found".
+            result = tool.execute(tool.validate_args({"name": source, "kind": intent["kind"]}))
+            candidates = result.output.get("candidates", [])
         if not result.success or not candidates:
             # "FIP folder" is almost surely "FYP": retry with the sound-alike spellings before saying "not found".
             from ..ai.parity_commands import spoken_variants
@@ -236,6 +242,12 @@ def _resolve(task, intent, registry):
             exact = [c for c in candidates if Path(c).name.casefold() == wanted]
             if len(exact) == 1:                              # one folder is called exactly that: the other hits only CONTAIN the words
                 candidates, exact_name = exact, True
+        named = result.output.get("named") or []
+        if op == "open" and named:
+            # "open quiz 1" / "quiz one" / "quiz1": open the file that IS called that (any spelling); if none is, the one
+            # whose name contains it ("IS F26 Quiz 1.docx"). Opening is harmless, so no question; the others are named.
+            candidates = named + [c for c in candidates if c not in named]
+            sure, picked_named = True, True
         others = candidates[1:4] if sure and len(candidates) > 1 else []
         if not sure and not exact_name and (len(candidates) > 1 or unfinished or result.output.get("alias_matches")):
             candidates = candidates[:6]   # never read out dozens of paths
@@ -277,7 +289,7 @@ def _resolve(task, intent, registry):
     if heard_as:
         plan.note = f"'{intent['source']}' nahi mila; '{heard_as}' samjha aur khol diya."
     if others:
-        plan.note = f"{source} khol diya (sabse haal ka). Aur bhi mile: " + "; ".join(others)
+        plan.note = (f"{source} khol diya. Isi naam ki aur bhi: " if picked_named else f"{source} khol diya (sabse haal ka). Aur bhi mile: ") + "; ".join(others)
     return plan
 
 

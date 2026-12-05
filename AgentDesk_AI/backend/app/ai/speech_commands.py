@@ -55,6 +55,13 @@ def fix_misheard(text):
     """Whisper writes "of" for "off": "Turn of Bluetooth", "Bluetooth of". Only the switch-a-device shapes are rewritten, nothing else."""
     text = re.sub(rf"\b(turn|switch)\s+of\b(?=\s+(?:the\s+|my\s+)?{_DEVICE_WORDS}\b)", r"\1 off", text, flags=re.I)
     text = re.sub(rf"\b({_DEVICE_WORDS})\s+of\s*$", r"\1 off", text, flags=re.I)
+    # The verb alone, heard as "of" / "ov" / "awf" ("of Bluetooth"): it means switch it off.
+    text = re.sub(rf"^(?:please\s+)?(?:of|ov|oaf|awf|off)\s+(?:the\s+|my\s+)?({_DEVICE_WORDS})\b", r"turn off \1", text, flags=re.I)
+    # Other ways of saying the same thing for a device: switch off / shut off / disable -> turn off; switch on / enable -> turn on.
+    text = re.sub(rf"\b(?:switch|shut|power)\s+(?:of|off)\s+(?=(?:the\s+|my\s+)?{_DEVICE_WORDS}\b)", "turn off ", text, flags=re.I)
+    text = re.sub(rf"\b(?:disable|deactivate)\s+(?=(?:the\s+|my\s+)?{_DEVICE_WORDS}\b)", "turn off ", text, flags=re.I)
+    text = re.sub(rf"\b(?:switch|power)\s+on\s+(?=(?:the\s+|my\s+)?{_DEVICE_WORDS}\b)", "turn on ", text, flags=re.I)
+    text = re.sub(rf"\b(?:enable|activate)\s+(?=(?:the\s+|my\s+)?{_DEVICE_WORDS}\b)", "turn on ", text, flags=re.I)
     return text
 
 

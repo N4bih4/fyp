@@ -14,7 +14,10 @@ def open_path_with_os(path: str) -> None:
     """
     system = platform.system()
     if system == "Windows":
-        os.startfile(path)  # type: ignore[attr-defined]  # noqa: S606
+        if os.path.isdir(path):
+            subprocess.Popen(["explorer.exe", path])
+        else:
+            os.startfile(path)  # type: ignore[attr-defined]  # noqa: S606
     elif system == "Darwin":
         subprocess.Popen(["open", path])
     else:

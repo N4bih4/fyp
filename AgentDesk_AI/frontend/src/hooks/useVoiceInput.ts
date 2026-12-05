@@ -157,7 +157,7 @@ export function useVoiceInput({ voice: v, prefs, voiceLanguage, setCommand, setB
       const recognition = (useWhisper ? new WhisperRecognition() : new Recognition!()) as unknown as SpeechRecognitionLike;
       if (recognition instanceof WhisperRecognition) {
         // Whisper spells what it expects: the WAKE WORD (twice, it is the word that matters most) and the assistant's name come first.
-        const names = wakeWords(prefs?.persona.wake_word ?? '');
+        const names = wakeWords(prefs?.persona.wake_word ?? '').map((n) => n.charAt(0).toUpperCase() + n.slice(1));   // "Nabiha", spelled as a name
         recognition.prompt = [...names, ...names, prefs?.persona.name, 'Chrome kholo, Notepad band karo, VS Code open karo, Antigravity chalao, folder banao Documents mein, volume kam karo, YouTube, WhatsApp, Excel, Word, Desktop, Downloads, FYP folder, FYP report, DevOps, Gmail, screenshot'].filter(Boolean).join(', ');
         recognition.onspeechstart = () => {
           // Barge-in: the user began talking while the assistant was speaking.

@@ -108,3 +108,31 @@ test('the sound key makes spellings of one name equal', () => {
   assert.equal(soundKey('Zara'), soundKey('ज़ारा'));
   assert.notEqual(soundKey('Nabiha'), soundKey('Zara'));
 });
+
+test('"Nabiha" as Hindi/Urdu speech-to-text writes it: split in two, b heard as v, a polite "ji"', () => {
+  for (const [heard, command] of [
+    ['Nabi ha open calculator', 'open calculator'],
+    ['Nabi Ha, open calculator', 'open calculator'],
+    ['नबी हा ओपन कैलकुलेटर', 'ओपन कैलकुलेटर'],
+    ['Navi open calculator', 'open calculator'],
+    ['नवी कैलकुलेटर ओपन करो', 'कैलकुलेटर ओपन करो'],
+    ['Naviha, notepad kholo', 'notepad kholo'],
+    ['Nabiha ji calculator kholo', 'calculator kholo'],
+    ['नबीहा जी, कैलकुलेटर खोलो', 'कैलकुलेटर खोलो'],
+    ['Nabi, open calculator', 'open calculator'],
+  ]) {
+    assert.equal(stripWakeWord(heard, 'nabiha'), command, heard);
+  }
+  for (const heard of ['open calculator', 'Habiba open calculator', 'ha open calculator']) {
+    assert.equal(stripWakeWord(heard, 'nabiha'), null, heard);
+  }
+});
+
+test('a file name speech-to-text put before the name does not hide the command', () => {
+  assert.equal(stripWakeWord('.env.exe, nabihah play doremon.', 'nabiha'), 'play doremon.');
+  assert.equal(stripWakeWord('notes.txt Nabiha open calculator', 'nabiha'), 'open calculator');
+  assert.equal(stripWakeWord('... Nabiha, notepad kholo', 'nabiha'), 'notepad kholo');
+  // real words before the name still mean it was not said to the assistant
+  assert.equal(stripWakeWord('the video says nabiha play doremon', 'nabiha'), null);
+  assert.equal(stripWakeWord('Mr. Nabiha open calculator', 'nabiha'), null);
+});

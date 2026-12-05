@@ -23,33 +23,98 @@ def is_front(hwnd: int) -> bool:
         return False
 
 
+def _tap_alt() -> None:
+    """Send a synthetic Alt key press/release via SendInput to lift the foreground lock."""
+    from ctypes import wintypes
+
+    class KEYBDINPUT(ctypes.Structure):
+        _fields_ = [
+            ("wVk", wintypes.WORD),
+            ("wScan", wintypes.WORD),
+            ("dwFlags", wintypes.DWORD),
+            ("time", wintypes.DWORD),
+            ("dwExtraInfo", ctypes.c_size_t),
+        ]
+
+    class INPUT(ctypes.Structure):
+        _fields_ = [("type", wintypes.DWORD), ("ki", KEYBDINPUT), ("_pad", ctypes.c_ubyte * 8)]
+
+    inputs = (INPUT * 2)(
+        INPUT(type=1, ki=KEYBDINPUT(wVk=_VK_MENU, wScan=0, dwFlags=0, time=0, dwExtraInfo=0)),
+        INPUT(type=1, ki=KEYBDINPUT(wVk=_VK_MENU, wScan=0, dwFlags=_KEYEVENTF_KEYUP, time=0, dwExtraInfo=0)),
+    )
+    ctypes.windll.user32.SendInput(2, inputs, ctypes.sizeof(INPUT))
+
+
 def bring_to_front(hwnd: int | None) -> bool:
     if not hwnd or platform.system() != "Windows":
         return False
     hwnd = int(hwnd)
     user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
     try:
+        from ctypes import wintypes
+
+        user32.IsWindow.argtypes = [wintypes.HWND]
+        user32.IsIconic.argtypes = [wintypes.HWND]
+        user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+        user32.BringWindowToTop.argtypes = [wintypes.HWND]
+        user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+        user32.SwitchToThisWindow.argtypes = [wintypes.HWND, wintypes.BOOL]
+        user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+        user32.SetWindowPos.argtypes = [
+            wintypes.HWND,
+            wintypes.HWND,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            wintypes.UINT,
+        ]
         if not user32.IsWindow(hwnd):
             return False
+
+        msg = wintypes.MSG()
+        user32.PeekMessageW(ctypes.byref(msg), 0, 0, 0, 0)
+        user32.AllowSetForegroundWindow(-1)
         user32.ShowWindow(hwnd, _SW_RESTORE if user32.IsIconic(hwnd) else _SW_SHOW)
         if is_front(hwnd):
             return True
-        user32.keybd_event(_VK_MENU, 0, 0, 0)                      # an Alt tap: the foreground lock does not apply to a process that just had input
-        user32.keybd_event(_VK_MENU, 0, _KEYEVENTF_KEYUP, 0)
-        from ctypes import wintypes
         current = kernel32.GetCurrentThreadId()
         front = user32.GetForegroundWindow()
-        other = user32.GetWindowThreadProcessId(front, ctypes.byref(wintypes.DWORD())) if front else 0
-        attached = bool(other and other != current and user32.AttachThreadInput(current, other, True))
+        front_tid = user32.GetWindowThreadProcessId(front, ctypes.byref(wintypes.DWORD())) if front else 0
+        target_tid = user32.GetWindowThreadProcessId(hwnd, ctypes.byref(wintypes.DWORD()))
+        attached_front = bool(front_tid and front_tid != current and user32.AttachThreadInput(current, front_tid, True))
+        attached_target = bool(target_tid and target_tid != current and target_tid != front_tid and user32.AttachThreadInput(current, target_tid, True))
         try:
             user32.BringWindowToTop(hwnd)
             user32.SetForegroundWindow(hwnd)
         finally:
-            if attached:
-                user32.AttachThreadInput(current, other, False)
+            if attached_target:
+                user32.AttachThreadInput(current, target_tid, False)
+            if attached_front:
+                user32.AttachThreadInput(current, front_tid, False)
+        if not is_front(hwnd):
+            _tap_alt()
+            user32.BringWindowToTop(hwnd)
+            user32.SetForegroundWindow(hwnd)
+        if not is_front(hwnd):
+            user32.SwitchToThisWindow(hwnd, True)
+            time.sleep(0.03)
         if not is_front(hwnd):                                    # last resort: topmost for a moment, then back to normal
-            user32.SetWindowPos(hwnd, _HWND_TOPMOST, 0, 0, 0, 0, _FLAGS)
-            user32.SetWindowPos(hwnd, _HWND_NOTOPMOST, 0, 0, 0, 0, _FLAGS)
+            user32.SetWindowPos.argtypes = [
+                wintypes.HWND,
+                wintypes.HWND,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_int,
+                wintypes.UINT,
+            ]
+            user32.SetWindowPos(hwnd, wintypes.HWND(-1), 0, 0, 0, 0, _FLAGS)
+            time.sleep(0.05)
+            user32.SetWindowPos(hwnd, wintypes.HWND(-2), 0, 0, 0, 0, _FLAGS)
+            user32.BringWindowToTop(hwnd)
             user32.SetForegroundWindow(hwnd)
         time.sleep(0.05)
         return is_front(hwnd)

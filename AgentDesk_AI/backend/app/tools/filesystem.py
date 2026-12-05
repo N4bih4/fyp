@@ -136,21 +136,43 @@ def _name_key(text: str) -> str:
     for i, word in enumerate(words):
         if word in ("st", "nd", "rd", "th") and i and words[i - 1].isdigit():
             continue
+        if word.isdigit():
+            word = str(int(word))            # "Quiz 01" is "Quiz 1"
         out.append(_NUMBER_WORDS.get(word, word) if word in _NUMBER_WORDS and len(words) > 1 else word)
     return "".join(out)
+
+
+def _contains_name(key: str, normalized: str) -> bool:
+    """`key` inside `normalized` without cutting a number: "quiz1" is in "isf26quiz1docx" but not in "quiz10docx"."""
+    start = normalized.find(key)
+    while start != -1:
+        end = start + len(key)
+        cut_after = key[-1].isdigit() and end < len(normalized) and normalized[end].isdigit()
+        cut_before = key[0].isdigit() and start > 0 and normalized[start - 1].isdigit()
+        if not (cut_after or cut_before):
+            return True
+        start = normalized.find(key, start + 1)
+    return False
 
 
 MAX_SCAN_DIRS = 150_000   # folders looked at per search (all drives together)
 SCAN_SECONDS = 8.0        # hard time budget per search
 
 
-def find_path_candidates(query: str, roots: list[Path], is_dir_only: bool = True) -> dict:
-    """Bounded search; return all discovered matches rather than silently choosing one."""
+_DOCUMENT_TYPES = {".pdf", ".docx", ".doc", ".pptx", ".ppt", ".xlsx", ".xls", ".txt", ".md", ".odt", ".rtf", ".csv"}
+
+
+def find_path_candidates(query: str, roots: list[Path], is_dir_only: bool | None = True) -> dict:
+    """Bounded search; return all discovered matches rather than silently choosing one.
+
+    is_dir_only: True = folders, False = files, None = both. `named` lists the hits whose name IS the query in any
+    spelling ("quiz1.pdf" for "quiz one") or contains it as whole words ("IS F26 Quiz 1.docx"), best first."""
     key = _name_key(Path(query).name)
     if not key:
         return {"candidates": [], "truncated": False}
     matches = {}
     alias_matches = set()
+    named = set()
     from ..ai.command_language import search_name_key
     alias_key = search_name_key(Path(query).name)
     visited = set()
@@ -201,15 +223,23 @@ def find_path_candidates(query: str, roots: list[Path], is_dir_only: bool = True
                 continue
             if is_dir and depth < 6:
                 queue.append((path / name, depth + 1))
-            if is_dir != is_dir_only or not (is_dir or is_file):
+            if (is_dir_only is not None and is_dir != is_dir_only) or not (is_dir or is_file):
                 continue
             normalized = _name_key(name)
-            score = 1.0 if key == normalized else max(SequenceMatcher(None, key, normalized).ratio(), _sounds_like(query, name))
-            if len(key) >= 4 and key in normalized:   # "is" must not match "native-is-elevated" or "Cisco"
+            # A file is named without its extension: "quiz one" is exactly "quiz1.pdf", not a partial match of "quiz1pdf".
+            stem = _name_key(Path(name).stem) if is_file and Path(name).suffix else normalized
+            if key in (normalized, stem):
+                score = 1.0
+                named.add(str(path / name))
+            else:
+                score = max(SequenceMatcher(None, key, normalized).ratio(), _sounds_like(query, name))
+            if score < 1.0 and len(key) >= 4 and _contains_name(key, normalized):   # "is" must not match "native-is-elevated" or "Cisco"
                 score = max(score, 0.85)
-            if alias_key and alias_key == search_name_key(name) and key != normalized:
+                named.add(str(path / name))
+            if alias_key and alias_key == search_name_key(name) and key not in (normalized, stem):
                 score = max(score, 0.95)
                 alias_matches.add(str(path / name))
+                named.discard(str(path / name))
             if score >= 0.75:
                 matches[str(path / name)] = score
     if any(score >= 0.95 for score in matches.values()):
@@ -225,7 +255,10 @@ def find_path_candidates(query: str, roots: list[Path], is_dir_only: bool = True
     def rank(p: str):
         # best name match, then not a backup/copy, then the one touched most recently (the one you are working on),
         # then the one nearest the top of its drive
-        return (-round(matches[p], 2), bool(junk.search(p)), -modified(p) if matches[p] >= 0.95 else 0.0, len(Path(p).parts), p.casefold())
+        # a document (pdf, docx, ...) before a picture of the same name: "quiz 1" is the paper, not its photo
+        not_document = bool(Path(p).suffix) and Path(p).suffix.casefold() not in _DOCUMENT_TYPES and not os.path.isdir(p)
+        return (-round(matches[p], 2), bool(junk.search(p)), not_document, -modified(p) if matches[p] >= 0.95 else 0.0,
+                len(Path(p).parts), p.casefold())
     ordered = sorted(matches, key=rank)
     confident = False
     if ordered:
@@ -234,7 +267,8 @@ def find_path_candidates(query: str, roots: list[Path], is_dir_only: bool = True
         # One clearly best folder (or the only real one beside backups/copies): safe to open without asking.
         confident = top >= 0.95 and ordered[0] not in alias_matches and (len(tied) == 1 or (not junk.search(tied[0]) and all(junk.search(p) for p in tied[1:])))
     return {"candidates": ordered[:30], "confident": confident, "exact": bool(ordered) and matches[ordered[0]] >= 1.0 and ordered[0] not in alias_matches, "truncated": truncated or len(ordered) > 30,
-            "alias_matches": [path for path in ordered[:30] if path in alias_matches]}
+            "alias_matches": [path for path in ordered[:30] if path in alias_matches],
+            "named": [path for path in ordered[:30] if path in named]}
 
 
 class AmbiguousPathError(ValueError):
@@ -249,6 +283,8 @@ def _fuzzy_find_path(query_name: str, allowed: list[Path], is_dir_only: bool = T
     candidates = result["candidates"]
     if result.get("confident") and is_dir_only:
         return Path(candidates[0])
+    if not is_dir_only and result.get("named"):
+        return Path(result["named"][0])            # "open quiz 1": the file called quiz 1 (or containing it), never a question
     if len(candidates) > 1 or (result["truncated"] and not candidates):
         raise AmbiguousPathError({**result, "candidates": candidates[:6]})
     return Path(candidates[0]) if candidates else None
@@ -333,7 +369,7 @@ class OpenFolderTool(BaseTool):
         if not result.success:
             return failed_result(result)
         target = Path(result.output["path"])
-        seen, windows = window_check(title_contains=[target.name or str(target)], processes={"explorer.exe"}, focus=True)
+        seen, windows = window_check(title_contains=[target.name or str(target)], processes={"explorer.exe"}, timeout=6.0, focus=True)
         return verdict([("folder exists", target.is_dir()), ("Explorer window shows the folder", seen)],
                        {**file_evidence(target), **windows})
 

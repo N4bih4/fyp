@@ -73,7 +73,8 @@ export function soundKey(word: string): string {
     .replace(/[^a-z]/g, '');
   s = s.replace(/ph/g, 'f').replace(/kh/g, 'k').replace(/gh/g, 'g').replace(/sh/g, 's').replace(/ch/g, 'c').replace(/th/g, 't').replace(/dh/g, 'd').replace(/bh/g, 'b')
     .replace(/ck/g, 'k').replace(/q/g, 'k').replace(/x/g, 'ks');
-  s = s.replace(/[wv]/g, 'v').replace(/[zj]/g, 'z').replace(/s/g, 'z').replace(/c/g, 'k');                 // sound-alike consonants
+  // sound-alike consonants; b/v/w are one class because Hindi/Urdu speech-to-text swaps ब and व: "Nabiha" comes back as "Navi", "नवीहा"
+  s = s.replace(/[wvb]/g, 'b').replace(/[zj]/g, 'z').replace(/s/g, 'z').replace(/c/g, 'k');
   s = s.replace(/y(?=[aeiou]|$)/g, 'i').replace(/y/g, 'i');                                                 // y is the vowel i
   s = s.replace(/([aeiou])h/g, '$1').replace(/h$/g, '');                                                    // a silent h: zahra, nabiha(h)
   s = s.replace(/[ei]/g, 'i').replace(/[ou]/g, 'u');                                                        // vowels: a / i (e,i) / u (o,u)
@@ -120,15 +121,32 @@ export function wakeWords(wake: string): string[] {
   return wake.split(/[,/|;،]|\s+(?:or|ya|ye|aur)\s+/i).map((w) => w.trim()).filter((w) => clean(w)).slice(0, 5);
 }
 
+// Speech-to-text sometimes puts a word nobody said before the name: a file name from its vocabulary hint (".env.exe, nabihah play doremon")
+// or a lone mark. Such a word does not stop the search for the name; real words still do ("the video says nabiha ..." is not a command).
+const isFiller = (word: string) => {
+  const w = word.replace(/^[,.!?;:।۔"'“”()]+|[,!?;:।۔"'“”()]+$/g, '');
+  return !clean(w) || /^\d+$/.test(clean(w)) || (/\p{L}/u.test(w) && /[./\\_]/.test(w.replace(/\.$/, '')));
+};
+
 const stripEdges = (word: string) => word.replace(/^[,.!?;:।۔"'“”()]+|[,.!?;:।۔"'“”()]+$/g, '');
-const tidy = (text: string) => text.replace(/^[,.!?;:।۔\s]+/, '').trim();
+// "Nabiha ji, calculator kholo": a polite "ji" after the name is part of the address, not of the command
+const tidy = (text: string) => text.replace(/^[,.!?;:।۔\s]+/, '').replace(/^(?:ji|jee|जी|جی)(?=[\s,.!?;:।۔]|$)[,.!?;:।۔\s]*/iu, '').trim();
 
 /** The text after the name if `words[i]` (alone, glued to the next word or split in two) is the name; null otherwise. */
 function afterName(words: string[], i: number, wake: string): string | null {
   const word = stripEdges(words[i]);
+  // split in two: "Na biha open chrome", "Nabi ha open calculator", "नबी हा ...". Checked before the single word, because "Nabi" alone also passes
+  // as the name and would leave "ha" at the front of the command; the pair wins when it sounds closer to the name than the first word alone.
+  if (i + 1 < words.length && word.length >= 2) {
+    const pair = word + stripEdges(words[i + 1]);
+    const want = soundKey(wake);
+    const next = stripEdges(words[i + 1]);
+    const nextIsName = isWakeWord(next, wake) && editDistance(soundKey(next), want) <= editDistance(soundKey(pair), want);   // "Mr. Nabiha": the name is the 2nd word
+    if (!nextIsName && isWakeWord(pair, wake) && (!isWakeWord(word, wake) || editDistance(soundKey(pair), want) < editDistance(soundKey(word), want))) {
+      return tidy(words.slice(i + 2).join(' '));
+    }
+  }
   if (isWakeWord(word, wake)) return tidy(words.slice(i + 1).join(' '));
-  // split in two: "Na biha open chrome"
-  if (i + 1 < words.length && isWakeWord(stripEdges(words[i]) + stripEdges(words[i + 1]), wake) && stripEdges(words[i]).length >= 2) return tidy(words.slice(i + 2).join(' '));
   // glued to the next word: "Nabihaopen chrome". The exact name first, then the prefix whose sound is closest to the name.
   const target = clean(wake).replace(/\s+/g, '');
   const lowered = clean(word).replace(/\s+/g, '');
@@ -165,7 +183,7 @@ function stripOnce(heard: string, wake: string): string | null {
   const words = text.split(/\s+/).filter(Boolean);
   for (const name of names) {
     for (let i = 0; i < Math.min(words.length, 4); i += 1) {
-      if (!words.slice(0, i).map(clean).every((w) => OPENERS.has(w))) break;
+      if (!words.slice(0, i).every((w) => OPENERS.has(clean(w)) || isFiller(w))) break;
       const rest = afterName(words, i, name);
       if (rest !== null) return rest;
     }

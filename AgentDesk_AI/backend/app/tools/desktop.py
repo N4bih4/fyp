@@ -329,6 +329,8 @@ class DesktopControlTool(BaseTool):
         active = pyautogui.getActiveWindow()
         if len(matches) > 1 and active in matches:
             return active
+        if len(matches) > 1 and len({window.title.casefold() for window in matches}) == 1:
+            return matches[0]          # copies of one app with the very same title (two "Calculator"): no other window is substituted
         if not matches:
             scored = sorted(
                 (
@@ -597,7 +599,10 @@ class DesktopControlTool(BaseTool):
                         # Closing must use the exact, still-unique inspected title.
                         # Never fall through to a fuzzy/active-window substitute.
                         exact = [window for window in pyautogui.getAllWindows() if getattr(window, "title", "").casefold() == title.casefold() and (parsed.target_window_id is None or self._window_hwnd(window) == parsed.target_window_id)]
-                        if len(exact) != 1:
+                        # "close calculator" with two Calculator windows open: every window carries exactly the asked title, so each
+                        # of them is closed (graceful close first, so an app with unsaved work still asks). Different titles stay a question.
+                        duplicates = step.action == "close_window" and parsed.target_window_id is None and len(exact) > 1
+                        if not exact or (len(exact) > 1 and not duplicates):
                             raise ValueError("Close target changed or is ambiguous. Select the current exact window title again.")
                         target = exact[0]
                         if step.action == "close_tab":
@@ -618,45 +623,47 @@ class DesktopControlTool(BaseTool):
                                 }
                             )
                             continue
-                        closed_title = target.title
-                        posted = self._request_window_close(target)
-                        still_open = self._wait_until_closed(target, closed_title, pyautogui, 6.0)
-                        used_hotkey = False
-                        if still_open:
-                            used_hotkey = self._hotkey_on_target(target, pyautogui, "alt", "f4")
-                            if used_hotkey:
-                                still_open = self._wait_until_closed(target, closed_title, pyautogui, 4.0)
-                        meta = self._window_metadata(target)
-                        completed.append(
-                            {
-                                "action": "close_window",
-                                "window": closed_title,
-                                "hwnd": self._window_hwnd(target),
-                                "pid": meta.get("pid"),
-                                "closed": not still_open,
-                                "posted_close": posted,
-                            }
-                        )
-                        if still_open:
-                            prompt = self._save_prompt(meta.get("pid"))
-                            if prompt:
-                                return ToolResult(
-                                    success=False,
-                                    output={"completed_steps": completed, "needs_confirmation": True, "save_prompt": prompt},
-                                    error=(f"{closed_title!r} is asking whether to save changes ({prompt!r}). "
-                                           "Choose Save or Don't Save yourself; AgentDesk will not pick for you."),
-                                )
-                            if not used_hotkey:
-                                active = pyautogui.getActiveWindow()
-                                raise ValueError(
-                                    f"Window {closed_title!r} is still open, and Alt+F4 was not sent "
-                                    f"because the foreground window is "
-                                    f"{active.title if active else None!r}. "
-                                    "Ask the user to click that app, then try close again."
-                                )
-                            raise ValueError(
-                                f"Window {closed_title!r} is still open. It may have an unsaved-changes prompt."
+                        for target in (exact if duplicates else [target]):
+                            closed_title = target.title
+                            posted = self._request_window_close(target)
+                            still_open = self._wait_until_closed(target, closed_title, pyautogui, 6.0)
+                            used_hotkey = False
+                            if still_open:
+                                used_hotkey = self._hotkey_on_target(target, pyautogui, "alt", "f4")
+                                if used_hotkey:
+                                    still_open = self._wait_until_closed(target, closed_title, pyautogui, 4.0)
+                            meta = self._window_metadata(target)
+                            completed.append(
+                                {
+                                    "action": "close_window",
+                                    "window": closed_title,
+                                    "hwnd": self._window_hwnd(target),
+                                    "pid": meta.get("pid"),
+                                    "closed": not still_open,
+                                    "posted_close": posted,
+                                }
                             )
+                            if still_open:
+                                prompt = self._save_prompt(meta.get("pid"))
+                                if prompt:
+                                    return ToolResult(
+                                        success=False,
+                                        output={"completed_steps": completed, "needs_confirmation": True, "save_prompt": prompt},
+                                        error=(f"{closed_title!r} is asking whether to save changes ({prompt!r}). "
+                                               "Choose Save or Don't Save yourself; AgentDesk will not pick for you."),
+                                    )
+                                if not used_hotkey:
+                                    active = pyautogui.getActiveWindow()
+                                    raise ValueError(
+                                        f"Window {closed_title!r} is still open, and Alt+F4 was not sent "
+                                        f"because the foreground window is "
+                                        f"{active.title if active else None!r}. "
+                                        "Ask the user to click that app, then try close again."
+                                    )
+                                raise ValueError(
+                                    f"Window {closed_title!r} is still open. It may have an unsaved-changes prompt."
+                                )
+                            continue
                         continue
                     if step.action in _WINDOW_STATE_ACTIONS:
                         self._activate_window(target, pyautogui)

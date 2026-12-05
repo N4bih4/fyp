@@ -186,6 +186,10 @@ _APP_PROCESSES: dict[str, set[str]] = {
     "powershell": {"powershell.exe", "pwsh.exe", "windowsterminal.exe"}, "antigravity": {"antigravity.exe", "agy.exe"},
     "intellij": {"idea64.exe", "idea.exe"}, "cursor": {"cursor.exe"},
 }
+# Real hosted UWP process names (excluding launcher stubs like calc.exe) so retries do not spawn duplicate windows.
+_UWP_PROCESSES: dict[str, set[str]] = {
+    "calc": {"calculatorapp.exe", "calculator.exe"},
+}
 _APP_TITLES: dict[str, list[str]] = {
     "calc": ["calculator"], "visual studio code": ["visual studio code"], "explorer": ["file explorer", "home", "this pc"],
     "word": ["word"], "excel": ["excel"], "powerpoint": ["powerpoint"], "microsoft edge": ["edge"],
@@ -394,8 +398,18 @@ class OpenApplicationTool(BaseTool):
             for w in get_service().backend.windows():
                 if w.process.casefold() in processes and w.handle and w.title:
                     found.append(pygetwindow.Win32Window(w.handle))
-            return found
+            if found:
+                return found
         except Exception:  # noqa: BLE001 - a courtesy lookup; the app is started normally when it fails
+            pass
+        try:
+            import pygetwindow
+            return [
+                pygetwindow.Win32Window(w.hwnd)
+                for w in current().windows()
+                if w.hwnd and w.title and (w.process or "").casefold() in processes
+            ]
+        except Exception:  # noqa: BLE001
             return []
 
     def _activate_running_app(self, app_name: str) -> str | None:
@@ -430,9 +444,17 @@ class OpenApplicationTool(BaseTool):
                 for normalized in normalized_terms
             )
         ]
+        canonical = self._canonical_app_name(app_name)
         if not matches:
-            matches = self._windows_of_process(self._canonical_app_name(app_name))           # an Electron app renames its window after the conversation: find it by its process
+            matches = self._windows_of_process(canonical)           # an Electron app renames its window after the conversation: find it by its process
         if not matches:
+            uwp_procs = _UWP_PROCESSES.get(canonical)
+            if uwp_procs:
+                try:
+                    if current().processes_named(uwp_procs):
+                        return canonical
+                except ProbeUnavailable:
+                    pass
             return None
         import threading
         outcome: dict = {"title": matches[0].title}
@@ -677,6 +699,10 @@ class OpenApplicationTool(BaseTool):
                         success=True,
                         output={"app": "ChatGPT", "launched": True, "url": "https://chatgpt.com"},
                     )
+                document = self._named_document(a.app_name)
+                if document is not None:          # "open quiz 1": no app is called that, but a file/folder is
+                    _platform.open_path_with_os(str(document["path"]))
+                    return ToolResult(success=True, output={"app": a.app_name, "launched": True, **document})
                 candidates = self._candidate_app_names(a.app_name)
                 if candidates:
                     shown = ", ".join(candidates)
@@ -717,10 +743,31 @@ class OpenApplicationTool(BaseTool):
             return ToolResult(success=False, error=f"Could not launch '{app}': {exc}")
         return ToolResult(success=True, output={"app": app, "pid": proc.pid, "launched": True, "exe": Path(str(exe)).name})
 
+    def _named_document(self, name: str) -> dict | None:
+        """A file or folder whose name IS `name` in any spelling ("quiz1.pdf" for "quiz one"), else one whose name contains
+        it ("IS F26 Quiz 1.docx"). Programs and scripts are never opened this way."""
+        from .filesystem import find_path_candidates
+        from ..security.paths import is_executable_path
+        roots = list(self.ctx.discovery_directories or self.ctx.allowed_directories or [])
+        if not roots or not name.strip():
+            return None
+        try:
+            found = find_path_candidates(name, roots, is_dir_only=None)
+        except Exception:  # noqa: BLE001 - a failed search just means "not found"
+            return None
+        named = [p for p in found.get("named") or [] if not (Path(p).is_file() and is_executable_path(Path(p)))]
+        if not named:
+            return None
+        return {"path": named[0], "opened_path": named[0], "others": named[1:4]}
+
     def verify(self, args: BaseModel, result: ToolResult) -> Verification:
         if not result.success:
             return failed_result(result)
         out = result.output or {}
+        if out.get("opened_path"):             # a file/folder of that name was opened instead of a program
+            target = Path(str(out["opened_path"]))
+            seen, windows = window_check(title_contains=[target.name, target.stem], focus=True)
+            return verdict([("a window shows " + target.name, seen)], windows)
         app = str(out.get("app") or OpenApplicationArgs.model_validate(args.model_dump()).app_name).casefold()
         if out.get("url"):  # ChatGPT fallback opens a website
             seen, windows = window_check(title_contains=["chatgpt"], processes=BROWSER_PROCESSES, focus=True)
@@ -738,6 +785,13 @@ class OpenApplicationTool(BaseTool):
         if out.get("matched_shortcut"):
             titles.append(str(out["matched_shortcut"]).casefold())
         seen, windows = window_check(title_contains=titles, processes=processes, match="any", focus=True)
+        if not seen and app in _UWP_PROCESSES:
+            try:
+                uwp_pids = current().processes_named(_UWP_PROCESSES[app])
+            except ProbeUnavailable:
+                uwp_pids = []
+            if uwp_pids:
+                return verdict([("app window is open", True)], {"pid": pid, "pid_alive": alive, "uwp_pids": uwp_pids, **windows})
         return verdict([("app window is open", seen)], {"pid": pid, "pid_alive": alive, **windows},
                        details=None if seen else "The app did not show a window in time.")
 

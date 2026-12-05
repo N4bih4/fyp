@@ -10,13 +10,25 @@ MAX_CHARS = 700
 ASSISTANT_NAME = "AgentDesk"
 
 
+# Names nobody says aloud. Whisper copies prompt words into silence at the start of a clip, so ".env" in the hint came back as
+# ".env.exe, nabihah play doremon" and the wake word was no longer first.
+_UNSPOKEN = {".exe", ".dll", ".bat", ".cmd", ".ps1", ".sh", ".env", ".ini", ".cfg", ".conf", ".json", ".yaml", ".yml", ".toml", ".lock",
+             ".log", ".tmp", ".bak", ".sys", ".msi", ".lnk", ".db", ".pyc"}
+
+
+def _noise_name(name: str) -> bool:
+    n = name.strip()
+    lowered = n.casefold()
+    return n.startswith(".") or any(lowered.endswith(ext) for ext in _UNSPOKEN)
+
+
 def build_prompt(index, corrections: dict[str, str] | None = None, extra: str | None = None,
                  limits: dict[str, int] | None = None) -> str:
     lim = {"app": 25, "file": 20, "folder": 10, "contact": 10, "page": 5, **(limits or {})}
     words: list[str] = [ASSISTANT_NAME]
     words += list(dict.fromkeys((corrections or {}).values()))[:15]
     for kind in ("app", "file", "folder", "contact", "page"):
-        words += [n for n in index.names(kind, 400)[: lim[kind]]]
+        words += [n for n in index.names(kind, 400) if not _noise_name(n)][: lim[kind]]
     seen: set[str] = set()
     parts: list[str] = []
     budget = MAX_CHARS - len(extra or "") - 2

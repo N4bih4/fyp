@@ -144,7 +144,29 @@ class SystemProbe:
                     names[pid.value] = psutil.Process(pid.value).name()
                 except psutil.Error:
                     names[pid.value] = None
-            found.append(WindowInfo(int(hwnd), buffer.value, pid.value, names[pid.value],
+            proc_name = names[pid.value]
+            if (proc_name or "").casefold() == "applicationframehost.exe":
+                child_proc: list[str] = []
+
+                @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+                def child_cb(child_hwnd, _):
+                    cpid = wintypes.DWORD()
+                    user32.GetWindowThreadProcessId(child_hwnd, ctypes.byref(cpid))
+                    if cpid.value and cpid.value != pid.value:
+                        if cpid.value not in names:
+                            try:
+                                names[cpid.value] = psutil.Process(cpid.value).name()
+                            except psutil.Error:
+                                names[cpid.value] = None
+                        if names[cpid.value]:
+                            child_proc.append(names[cpid.value])
+                            return False
+                    return True
+
+                user32.EnumChildWindows(hwnd, child_cb, 0)
+                if child_proc:
+                    proc_name = child_proc[0]
+            found.append(WindowInfo(int(hwnd), buffer.value, pid.value, proc_name,
                                     bool(user32.IsIconic(hwnd)), bool(user32.IsZoomed(hwnd)),
                                     int(hwnd) == foreground))
             return True

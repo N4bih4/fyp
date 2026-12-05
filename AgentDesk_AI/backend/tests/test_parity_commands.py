@@ -434,7 +434,7 @@ def test_delete_is_understood_when_speech_to_text_changes_the_tense(text):
 
 
 @pytest.mark.parametrize("heard,fixed", [
-    ("Turn of Bluetooth", "Turn off Bluetooth"), ("switch of wifi", "switch off wifi"), ("Bluetooth of", "Bluetooth off"),
+    ("Turn of Bluetooth", "Turn off Bluetooth"), ("switch of wifi", "turn off wifi"), ("Bluetooth of", "Bluetooth off"),
     ("wi-fi of", "wi-fi off"), ("turn off bluetooth", "turn off bluetooth"), ("the turn of events", "the turn of events"), ("kitchen of", "kitchen of"),
 ])
 def test_of_is_heard_for_off_only_on_device_commands(heard, fixed):
@@ -1298,3 +1298,29 @@ def test_a_name_without_a_folder_and_a_target_is_not_a_rename(text):
 def test_the_cloud_prompt_says_renaming_is_supported():
     from app.ai.groq_provider import SYSTEM_PROMPT
     assert "rename_file" in SYSTEM_PROMPT and "never answer that renaming is not supported" in SYSTEM_PROMPT
+
+
+# ---------------------------------------------------------------- "of Bluetooth": the verb heard on its own
+@pytest.mark.parametrize("text,device", [
+    ("of Bluetooth", "bluetooth"), ("Of bluetooth.", "bluetooth"), ("of wifi", "wifi"), ("ov bluetooth", "bluetooth"), ("off Bluetooth", "bluetooth"),
+    ("please of bluetooth", "bluetooth"), ("switch off bluetooth", "bluetooth"), ("switch of bluetooth", "bluetooth"), ("shut off wifi", "wifi"),
+    ("disable bluetooth", "bluetooth"), ("deactivate the bluetooth", "bluetooth"), ("close bluetooth", "bluetooth"), ("bluetooth band karo", "bluetooth"),
+])
+def test_off_in_any_form_switches_a_device_off(text, device):
+    from app.ai.speech_commands import clean_transcript, local_plan
+    plan = local_plan(clean_transcript(text))
+    assert plan and plan.actions and plan.actions[0].tool == "manage_system_setting"
+    assert plan.actions[0].args["setting"] == device and plan.actions[0].args["action"] == "off", text
+
+
+@pytest.mark.parametrize("text,device", [("switch on bluetooth", "bluetooth"), ("enable wifi", "wifi"), ("activate the bluetooth", "bluetooth"), ("turn on bluetooth", "bluetooth")])
+def test_on_in_other_forms_switches_a_device_on(text, device):
+    from app.ai.speech_commands import clean_transcript, local_plan
+    plan = local_plan(clean_transcript(text))
+    assert plan and plan.actions and plan.actions[0].args["setting"] == device and plan.actions[0].args["action"] == "on", text
+
+
+@pytest.mark.parametrize("text", ["of course", "of the book", "of mine", "switch off the light please", "disable the camera", "enable notifications", "switch off"])
+def test_other_sentences_with_of_or_switch_are_left_alone(text):
+    from app.ai.speech_commands import fix_misheard
+    assert fix_misheard(text) == text
