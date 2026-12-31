@@ -78,7 +78,9 @@ def _planner_plan(command: str, registry, settings, llm_only: bool = False, memo
             ctx.memory = memory
         result = planner.plan(ctx)
     except AIError as exc:
+        from ..ai.resilient_provider import is_outage
         info["error"] = type(exc).__name__
+        info["outage"] = is_outage(exc)
         info["latency_ms"] = (time.perf_counter() - started) * 1000
         return None, info
     info.update(source=result.source, model=result.model, latency_ms=result.latency_ms or (time.perf_counter() - started) * 1000)
@@ -111,10 +113,11 @@ def structured_plan(command: str, registry, settings) -> Plan | None:
 
 def fallback_plan(command: str, registry, settings, memory, language: str | None = None, desktop: dict | None = None) -> Plan | None:
     """The last try before the assistant asks: the planner with the last turns as context. None = it could not (no key, rate limit, invalid plan)."""
-    global _routing_blocked_until
+    global _routing_blocked_until, _cloud_outage
     if not _enabled(settings) or time.monotonic() < _routing_blocked_until:
         return None
     plan, info = _planner_plan(command, registry, settings, memory=memory, language=language, desktop=desktop)
+    _cloud_outage = bool(info.get("outage"))
     if plan is None:
         if info.get("error") not in ("validation", "empty", "unresolved_reference"):
             _routing_blocked_until = time.monotonic() + 60.0
@@ -125,6 +128,14 @@ def fallback_plan(command: str, registry, settings, memory, language: str | None
 
 ROUTED_INTENTS = {"chat", "memory", "summarise", "web_answer"}
 ROUTING_BACKOFF_SECONDS = 300.0
+_cloud_outage = False          # the last planner call failed because of a limit or the network (not because of a bad plan)
+
+
+def cloud_outage() -> bool:
+    """The cloud planner is unavailable right now, so the local model may take the command."""
+    return _cloud_outage and time.monotonic() < _routing_blocked_until
+
+
 _routing_blocked_until = 0.0  # monotonic time; set after a failed routing call so a broken planner is not retried per command
 
 
@@ -135,10 +146,11 @@ def routing_plan(command: str, registry, settings) -> Plan | None:
     call was already allowed (not in Local-only or explicit-cloud mode). Any other intent returns None and the caller
     continues exactly as before; the plan is then discarded.
     """
-    global _routing_blocked_until
+    global _routing_blocked_until, _cloud_outage
     if not _enabled(settings) or time.monotonic() < _routing_blocked_until:
         return None
     plan, info = _planner_plan(command, registry, settings)
+    _cloud_outage = bool(info.get("outage"))
     if info.get("error") and plan is None:
         # Rate limit, oversized prompt (HTTP 413 on the free tier), cloud brain down...: stop asking for a while.
         _routing_blocked_until = time.monotonic() + ROUTING_BACKOFF_SECONDS

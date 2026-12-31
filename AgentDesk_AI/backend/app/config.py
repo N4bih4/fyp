@@ -29,6 +29,17 @@ class Settings(BaseSettings):
     # https://console.groq.com/docs/models for the current catalogue -
     # model IDs and availability change over time.
     ai_model: str = "openai/gpt-oss-120b"
+    # AI_PROVIDER=ollama: the agent's brain runs on this PC (app/ai/ollama_provider.py).
+    ollama_url: str = "http://127.0.0.1:11434"
+    ollama_model: str = "qwen3:4b"
+    ollama_timeout_seconds: int = 300
+    ollama_num_ctx: int = 8192
+    # True: call Groq only when the local model fails (needs a Groq key). False: never use the cloud for the agent.
+    ollama_cloud_backup: bool = True
+    # AI_PROVIDER=groq: when Groq's limit is used up or Groq cannot be reached, the local model takes over (if Ollama is running).
+    ollama_backup: bool = True
+    # A Groq limit that resets within this many seconds is waited out: that is faster than one local step on a CPU.
+    ollama_backup_wait_seconds: int = 45
     groq_api_key: str | None = None
     # Extra keys (comma separated). When one hits its limit the next is used automatically (ai/key_pool.py).
     groq_api_keys: str = ""

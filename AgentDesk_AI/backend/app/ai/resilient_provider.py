@@ -8,6 +8,20 @@ from .groq_provider import GroqProvider
 
 _COOLDOWNS = {}
 _LOCK = threading.RLock()
+_OUTAGES = {}                  # no network: go straight to the local model until this time (a limit uses _COOLDOWNS)
+_OUTAGE_COOLDOWN = 60.0
+_OUTAGE_ERRORS = {"APIConnectionError", "APITimeoutError", "InternalServerError"}
+
+
+def is_outage(exc: BaseException | None) -> bool:
+    """True for a used-up limit, no network, a timeout or a server error. A wrong key or a rejected request is NOT an outage: it must stay visible."""
+    while exc is not None:
+        if isinstance(exc, AIConfigError):
+            return False
+        if isinstance(exc, AIRateLimitError) or type(exc).__name__ in _OUTAGE_ERRORS:
+            return True
+        exc = exc.__cause__
+    return False
 
 
 class CompatibleAgentProvider(GroqProvider):
@@ -43,15 +57,21 @@ class CompatibleAgentProvider(GroqProvider):
 
 
 class ResilientProvider(GroqProvider):
-    def __init__(self, primary, backup=None):
+    def __init__(self, primary, backup=None, local=None, local_wait_seconds=0):
         super().__init__(api_key=primary._api_key, model=primary._model)
         self.primary = primary
         self.backup = backup
+        self.local = local                              # OllamaProvider or None
+        self.local_wait_seconds = local_wait_seconds
         self.last_provider = primary.name
         self.notice = None
 
+    @staticmethod
+    def _key(provider):
+        return hashlib.sha256(f"{provider.name}:{provider._model}:{provider._api_key}".encode()).hexdigest()
+
     def _call(self, provider, messages, tools):
-        key = hashlib.sha256(f"{provider.name}:{provider._model}:{provider._api_key}".encode()).hexdigest()
+        key = self._key(provider)
         with _LOCK:
             remaining = _COOLDOWNS.get(key, 0) - time.monotonic()
             if remaining > 0:
@@ -65,6 +85,41 @@ class ResilientProvider(GroqProvider):
         return result
 
     def complete(self, messages, tools=None):
+        """Cloud first; the local model only when the cloud is out (limit used up, no internet)."""
+        if self.local is not None and _OUTAGES.get(self._key(self.primary), 0) > time.monotonic():
+            try:
+                return self._use_local(messages, tools)
+            except AIError:
+                pass        # the local model failed: try the cloud after all
+        try:
+            return self._cloud(messages, tools)
+        except AIError as exc:
+            if self.local is None or not is_outage(exc) or not self.local.available():
+                raise
+            error = exc
+        if isinstance(error, AIRateLimitError) and error.retry_after <= self.local_wait_seconds:
+            time.sleep(error.retry_after)
+            try:
+                return self._cloud(messages, tools)
+            except AIError as exc:
+                if not is_outage(exc):
+                    raise
+                error = exc
+        try:
+            result = self._use_local(messages, tools)
+        except AIError:
+            raise error                                     # as before: a limit pauses the task, anything else fails it
+        if not isinstance(error, AIRateLimitError):
+            _OUTAGES[self._key(self.primary)] = time.monotonic() + _OUTAGE_COOLDOWN
+        return result
+
+    def _use_local(self, messages, tools):
+        result = self.local.complete(messages, tools)       # outside _LOCK: it can take minutes
+        self.last_provider = self.local.name
+        self.notice = self.local.notice
+        return result
+
+    def _cloud(self, messages, tools=None):
         self.notice = None
         try:
             return self._call(self.primary, messages, tools)

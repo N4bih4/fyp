@@ -263,24 +263,31 @@ def config_status() -> ConfigStatusOut:
     provider = s.ai_provider.strip().lower()
     if s.is_mock_mode:
         ai_configured = True  # mock always works; it is explicitly selected
+    elif provider == "ollama":
+        ai_configured = True  # local model; a stopped Ollama fails the task with a clear message
     elif provider == "groq":
         ai_configured = s.groq_configured
     else:
         ai_configured = bool(s.openai_api_key)
+    fallbacks = []
+    if (s.ai_fallback_provider == "gemini" and s.gemini_api_key) or (s.ai_fallback_provider == "openai" and s.openai_api_key):
+        fallbacks.append(s.ai_fallback_provider)
+    if provider == "groq" and s.ollama_backup:
+        fallbacks.append(f"ollama ({s.ollama_model})")
     return ConfigStatusOut(
         ai_provider=s.ai_provider,
-        ai_model=s.ai_model,
+        ai_model=s.ollama_model if provider == "ollama" else s.ai_model,
         ai_configured=ai_configured,
         mock_mode=s.is_mock_mode,
         groq_configured=s.groq_configured,
         speech_ready=s.groq_configured or s.cloud_configured,
         search=_search_status(s),
         agent_max_steps=s.agent_max_steps,
-        fallback_provider=s.ai_fallback_provider,
+        fallback_provider=" + ".join(fallbacks) or "none",
         cloud_mode=s.ai_cloud_mode,
         browser_connected=len(bridge.clients) == 1,
         browser_profiles=len(bridge.clients),
-        fallback_configured=bool((s.ai_fallback_provider == "gemini" and s.gemini_api_key) or (s.ai_fallback_provider == "openai" and s.openai_api_key)),
+        fallback_configured=bool(fallbacks),
         allowed_directories=[str(p) for p in s.resolved_allowed_directories()],
         approved_applications=s.resolved_approved_applications(),
         platform=platform.system(),

@@ -777,6 +777,12 @@ def _planner_or_question(db: Session, task: Task, command: str, registry: ToolRe
             if task.status == TaskStatus.APPROVED:
                 return run_task(db, task.id, registry, settings)
             return task
+    if prefs.cloud_answers is True and planner_mode.cloud_outage():
+        # Limit used up / no internet: the model on this PC takes the command instead of a question.
+        from ..ai.ollama_provider import local_backup
+        local = local_backup(settings)
+        if local is not None and local.available():
+            return start_agent_task(db, task, registry, local, settings, auto_approve=auto_approve)
     return plan_task(db, task, registry, settings, preplanned=Plan(note=clarify.question(command, prefs.persona.language)))
 
 
@@ -826,6 +832,8 @@ def _start_task(
     handled = conversation_flow.try_conversation(db, task, command, registry, settings, auto_approve=auto_approve, before_local=True)
     if handled is not None:
         return handled
+    local_brain = settings.ai_provider.strip().lower() == "ollama"
+    local_only = False
     if settings.ai_provider.strip().lower() != "mock":
         from .local_agent import prepare_local_request
         local = prepare_local_request(db, task, registry)
@@ -851,12 +859,15 @@ def _start_task(
             return handled
         from ..preferences import get_preferences
 
-        if get_preferences(db).provider_mode == "local_only":
+        local_only = get_preferences(db).provider_mode == "local_only"
+        # A local model is allowed in Local-only mode: nothing leaves the PC.
+        if local_only and not local_brain:
             return plan_task(db, task, registry, settings, preplanned=Plan(note="Local-only mode is on (Settings): cloud AI is not used. Say the app/file name and the action, or switch Provider to Auto."))
-        if settings.ai_cloud_mode != "automatic" and not command.strip().casefold().startswith(("ai:", "research ", "explain ")):
+        if not local_brain and settings.ai_cloud_mode != "automatic" and not command.strip().casefold().startswith(("ai:", "research ", "explain ")):
             return _planner_or_question(db, task, command, registry, settings, auto_approve)
-    structured = planner_mode.structured_plan(command, registry, settings)
-    if structured is None and planner_mode.mode(settings) != "structured":
+    # With a local brain, skip the cloud planners and go straight to the agent loop.
+    structured = None if local_brain else planner_mode.structured_plan(command, registry, settings)
+    if structured is None and not local_brain and planner_mode.mode(settings) != "structured":
         structured = planner_mode.routing_plan(command, registry, settings)  # legacy / shadow: routing intents only
         routed = conversation_flow.route_by_intent(db, task, structured, command, registry, settings, auto_approve=auto_approve) if structured else None
         if routed is not None:
@@ -883,6 +894,8 @@ def _start_task(
         return task
     from ..ai.groq_provider import GroqProvider
 
+    if local_brain and local_only:
+        provider.backup = None
     if isinstance(provider, GroqProvider):
         return start_agent_task(db, task, registry, provider, settings, auto_approve=auto_approve)
     return plan_task(db, task, registry, settings, auto_approve=auto_approve)
@@ -946,7 +959,7 @@ def start_agent_task(
     from ..ai.groq_provider import GroqProvider, SYSTEM_PROMPT
 
     assert isinstance(provider, GroqProvider)
-    specs = GroqProvider.build_tool_specs(tool_metadata(registry, task.command, _recent_tools(db, task)))
+    specs = GroqProvider.build_tool_specs(tool_metadata(registry, task.command, _recent_tools(db, task), **_tool_budget(provider)))
     state = {
         "provider": "groq",
         "auto_approve": auto_approve,
@@ -957,6 +970,7 @@ def start_agent_task(
         "fingerprints": [],
         "rejections_reported": [],
         "steps": 0,
+        "local_brain": provider.name == "ollama",   # a task started on the local model also resumes on it
     }
     task.status = TaskStatus.EXECUTING
     db.commit()
@@ -975,6 +989,12 @@ def start_agent_task(
         _save_agent_state(db, task, state)
         db.refresh(task)
         return task
+
+
+def _tool_budget(provider) -> dict:
+    """A local model reads slowly on a CPU, so it gets a smaller tool list."""
+    from ..ai.ollama_provider import LOCAL_TOOLS_BUDGET
+    return {"budget": LOCAL_TOOLS_BUDGET} if provider.name == "ollama" else {}
 
 
 def _recent_tools(db: Session, task: Task) -> list[str]:
@@ -1170,8 +1190,16 @@ def continue_agent_task(db: Session, task_id: str, registry: ToolRegistry, provi
             f"Task '{task_id}' still has {len(pending)} action(s) awaiting approval"
         )
     from ..ai.groq_provider import GroqProvider
+    from ..ai.ollama_provider import OllamaProvider, local_backup
 
-    specs = GroqProvider.build_tool_specs(tool_metadata(registry, task.command, _recent_tools(db, task)))
+    if state.get("local_brain") and not isinstance(provider, OllamaProvider):
+        provider = local_backup(settings) or provider
+    if isinstance(provider, OllamaProvider):
+        from ..preferences import get_preferences
+        if get_preferences(db).provider_mode == "local_only":
+            provider.backup = None
+
+    specs = GroqProvider.build_tool_specs(tool_metadata(registry, task.command, _recent_tools(db, task), **_tool_budget(provider)))
     # Execute newly-approved actions and report rejections back to the model.
     for action in sorted(task.actions, key=lambda x: x.seq):
         if action.status == ActionStatus.APPROVED and action.call_id:

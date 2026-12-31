@@ -33,6 +33,21 @@ def get_provider(settings=None) -> AIProvider:
 
         settings = get_settings()
     provider_name = settings.ai_provider.strip().lower()
+    if provider_name == "ollama":
+        from .ollama_provider import OllamaProvider
+
+        backup = None
+        if settings.ollama_cloud_backup and settings.groq_configured:
+            backup = GroqProvider(
+                api_key=settings.resolved_groq_keys()[0],
+                key_pool=_pool(settings),
+                # AI_MODEL is the Groq model id.
+                model=settings.ai_model,
+                timeout_seconds=settings.ai_timeout_seconds,
+                max_retries=settings.ai_max_retries,
+            )
+        return OllamaProvider(settings.ollama_url, settings.ollama_model, settings.ollama_timeout_seconds,
+                              settings.ollama_num_ctx, backup)
     if provider_name == "groq":
         # Raises AIConfigError when the key is missing - never falls back.
         primary = GroqProvider(
@@ -51,7 +66,8 @@ def get_provider(settings=None) -> AIProvider:
             backup = CompatibleAgentProvider(settings.openai_api_key, settings.ai_fallback_model or settings.openai_agent_model, "openai", settings.ai_timeout_seconds)
         elif fallback not in {"none", "gemini", "openai"}:
             raise AIConfigError("AI_FALLBACK_PROVIDER must be none, gemini or openai")
-        return ResilientProvider(primary, backup)
+        from .ollama_provider import local_backup
+        return ResilientProvider(primary, backup, local_backup(settings), settings.ollama_backup_wait_seconds)
     if provider_name == "openai":
         if not settings.openai_api_key:
             raise AIConfigError(
@@ -67,7 +83,7 @@ def get_provider(settings=None) -> AIProvider:
     if provider_name == "mock":
         return MockProvider()
     raise AIConfigError(
-        f"Unknown AI_PROVIDER '{settings.ai_provider}'. Use 'groq', 'openai' or 'mock'."
+        f"Unknown AI_PROVIDER '{settings.ai_provider}'. Use 'ollama', 'groq', 'openai' or 'mock'."
     )
 
 

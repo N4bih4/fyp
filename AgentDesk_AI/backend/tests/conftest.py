@@ -23,6 +23,7 @@ os.environ["AGENTDESK_TERMINAL_VIEW"] = "0"  # tests never open the visible term
 os.environ["AGENTDESK_TERMINAL_DIR"] = str(SESSION_TMP / "terminal")
 os.environ["AGENTDESK_ENTITY_INDEX"] = "0"  # tests do not scan the real PC; test_u1_entity builds its own index
 os.environ["AI_PROVIDER"] = "mock"
+os.environ["OLLAMA_BACKUP"] = "false"  # tests never use the real Ollama of this PC; test_ollama_backup runs a fake one
 os.environ["AI_MODEL"] = "mock-test-model"
 os.environ.pop("OPENAI_API_KEY", None)
 os.environ.pop("GROQ_API_KEY", None)
