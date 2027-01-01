@@ -36,6 +36,7 @@ dist-release/
 ml/out/
 ml/*.log
 models/
+!phone_tools/agent/models/
 
 # Your own spoken commands (private): collected by ml/collect_history.py, never committed
 data/real/history*.jsonl
@@ -44,3 +45,9 @@ data/real/SPEAK_THESE.md
 ml/public_cache/
 ml/out_old_intent_backup/
 ml/pip_install.log
+
+# Phone server: keys and data stay on the PC
+phone_server/_local_server/settings.txt
+phone_server/_local_server/secret_key.txt
+phone_server/_local_server/wheels/
+phone_server/_local_server/pip-cache/

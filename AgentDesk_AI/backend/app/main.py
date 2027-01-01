@@ -93,7 +93,10 @@ async def lifespan(app: FastAPI):
         threading.Thread(target=worker.pool.warm, name="tool-worker-warmup", daemon=True).start()
     from .tools import system as _system
     threading.Thread(target=_system.warm_workers, name="system-worker-warmup", daemon=True).start()   # the first "volume kam karo" then answers in under a second
+    from .remote.link import get_link
+    get_link().start()   # the phone link, only if the user left Remote on
     yield
+    get_link().shutdown()
     _system.stop_workers()
     if settings.tool_isolation == "process":
         from .orchestration import worker
@@ -107,6 +110,8 @@ app.include_router(browser_router)
 app.include_router(voice_router)
 from .mail.api import router as mail_router  # noqa: E402
 app.include_router(mail_router)
+from .remote.api import router as remote_router  # noqa: E402
+app.include_router(remote_router)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=list({settings.frontend_origin, "http://localhost:5173", "http://127.0.0.1:5173"}),
@@ -118,7 +123,7 @@ app.add_middleware(
 
 _LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]", "testserver"}
 _SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
-_PROTECTED_PREFIXES = ("/tasks", "/agents", "/lanes", "/config", "/tools", "/usage", "/browser/connect-token", "/preferences", "/memory", "/metrics", "/voice", "/mail")
+_PROTECTED_PREFIXES = ("/tasks", "/agents", "/lanes", "/config", "/tools", "/usage", "/browser/connect-token", "/preferences", "/memory", "/metrics", "/voice", "/mail", "/remote")
 
 
 @app.middleware("http")

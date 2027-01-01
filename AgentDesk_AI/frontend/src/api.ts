@@ -385,6 +385,33 @@ export interface MailStatus {
   draft: MailDraft | null;
 }
 
+export interface RemoteStatus {
+  enabled: boolean;
+  server_url: string;
+  email: string | null;
+  device_name: string | null;
+  signed_in: boolean;
+  paired: boolean;
+  connected: boolean;
+  phone_seen_at: string | null;
+  stopped: boolean;
+  error: string | null;
+  pairing: { qr: string; short_code: string | null; expires_at: string; status: string } | null;
+  running: number;
+  recent: { command: string; status: string; at: string }[];
+}
+
+/** The phone app's link to this PC. */
+export const remoteApi = {
+  status: () => request<RemoteStatus>('/remote/status'),
+  login: (email: string, password: string, server_url: string) =>
+    request<RemoteStatus>('/remote/login', { method: 'POST', body: JSON.stringify({ email, password, ...(server_url ? { server_url } : {}) }) }),
+  code: () => request<RemoteStatus>('/remote/code', { method: 'POST' }),
+  enabled: (on: boolean) => request<RemoteStatus>('/remote/enabled', { method: 'POST', body: JSON.stringify({ on }) }),
+  disconnect: () => request<RemoteStatus>('/remote/disconnect', { method: 'POST' }),
+  resume: () => request<RemoteStatus>('/remote/resume', { method: 'POST' }),
+};
+
 /** E-mail: connection status, the OAuth round trip (the page opens the provider's own sign-in; no password is typed here), and the live draft. */
 export const mailApi = {
   status: () => request<MailStatus>('/mail/status'),

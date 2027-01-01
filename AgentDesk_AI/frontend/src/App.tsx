@@ -15,6 +15,7 @@ import { loadSubscription, saveSubscription, type Subscription } from './plans';
 import { CharactersPage } from './pages/CharactersPage';
 import { MailDraftCard } from './components/MailDraftCard';
 import { MemoryPage } from './pages/MemoryPage';
+import { RemotePage } from './pages/RemotePage';
 import { SettingsPage } from './pages/SettingsPage';
 import { useAppData } from './hooks/useAppData';
 import { useSpokenReplies } from './hooks/useSpokenReplies';
@@ -93,16 +94,16 @@ export default function App() {
     };
   }, []);
 
-  // Keyboard: Ctrl+Space = microphone, Alt+1/2/3/4 = Assistant/Characters/Memory/Settings, "/" = command box.
+  // Keyboard: Ctrl+Space = microphone, Alt+1/2/3/4/5 = Assistant/Characters/Memory/Settings/Remote, "/" = command box.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement;
       if (e.ctrlKey && e.code === 'Space') {
         e.preventDefault();
         toggleVoiceRef.current();
-      } else if (e.altKey && ['1', '2', '3', '4'].includes(e.key)) {
+      } else if (e.altKey && ['1', '2', '3', '4', '5'].includes(e.key)) {
         e.preventDefault();
-        setView((['assistant', 'characters', 'memory', 'settings'] as const)[Number(e.key) - 1]);
+        setView((['assistant', 'characters', 'memory', 'settings', 'remote'] as const)[Number(e.key) - 1]);
       } else if (e.key === '/' && !typing) {
         e.preventDefault();
         setView('assistant');
@@ -170,6 +171,7 @@ export default function App() {
             <CharactersPage persona={prefs.persona} catalog={catalog} language={voiceLanguage} speechReady={voice.speechReady} onSave={savePreferences} />
           )}
           {view === 'memory' && prefs && <MemoryPage memoryEnabled={prefs.memory_enabled} onToggle={(on) => void savePreferences({ memory_enabled: on }).catch(() => {})} />}
+          {view === 'remote' && <RemotePage />}
           {!prefs && <p className="text-sm text-slate-500">Loading preferences…</p>}
         </main>
       )}

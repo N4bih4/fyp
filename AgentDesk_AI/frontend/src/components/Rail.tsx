@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-export type View = 'assistant' | 'characters' | 'memory' | 'settings';
+export type View = 'assistant' | 'characters' | 'memory' | 'settings' | 'remote';
 
 const Icon = ({ children }: { children: ReactNode }) => (
   <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -13,6 +13,7 @@ const ITEMS: { id: View; label: string; icon: ReactNode }[] = [
   { id: 'characters', label: 'Characters', icon: <Icon><circle cx="12" cy="8" r="4" /><path d="M4 21c1-4 4-6 8-6s7 2 8 6" /></Icon> },
   { id: 'memory', label: 'Memory', icon: <Icon><path d="M9 3h6v3h3v5h-3v3H9v-3H6V6h3z" /><path d="M9 21v-4M15 21v-4" /></Icon> },
   { id: 'settings', label: 'Settings', icon: <Icon><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2" /></Icon> },
+  { id: 'remote', label: 'Remote', icon: <Icon><rect x="7" y="2" width="10" height="20" rx="2" /><path d="M11 18h2" /></Icon> },
 ];
 
 interface RailProps {
@@ -20,7 +21,7 @@ interface RailProps {
   onChange: (view: View) => void;
 }
 
-/** Left rail on wide windows, bottom bar on narrow ones. Alt+1..4 jump to a page. */
+/** Left rail on wide windows, bottom bar on narrow ones. Alt+1..5 jump to a page. */
 export function Rail({ view, onChange }: RailProps) {
   return (
     <nav aria-label="Pages" data-testid="rail"

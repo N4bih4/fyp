@@ -81,6 +81,11 @@ class Settings(BaseSettings):
     google_oauth_client_secret: str = ""
     ms_oauth_client_id: str = ""
 
+    # --- Remote (phone app): the server this PC and the phone both sign in to. The Remote page can change it. ---
+    remote_server_url: str = "http://127.0.0.1:8001"
+    # Ready-made steps of the phone's tool screens: "local" = only from a server on this PC, "on" = from any server, "off" = never.
+    remote_tools: str = "local"
+
     # --- Database ---
     database_url: str = "sqlite:///./agentdesk.db"
 
